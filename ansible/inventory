@@ -1,0 +1,6 @@
+# Ansible inventory file
+# Targets the local machine using a local connection (no SSH required).
+# This is ideal for deploying the app on the same machine where Ansible runs.
+
+[local]
+localhost ansible_connection=local

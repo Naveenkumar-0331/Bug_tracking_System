@@ -1,0 +1,140 @@
+---
+# =============================================================================
+# Bug Tracking & Change Management System — Ansible Deployment Playbook
+# =============================================================================
+# This playbook automates the deployment of the Flask application on Ubuntu 22.04.
+#
+# It performs the following tasks:
+#   1. Installs system-level dependencies (python3, pip, venv)
+#   2. Creates the deployment directory
+#   3. Copies requirements.txt to the server
+#   4. Creates a Python virtual environment and installs packages
+#   5. Copies the Flask application to the deploy directory
+#   6. Creates a systemd service unit file
+#   7. Enables and starts the service
+#
+# Usage:
+#   ansible-playbook -i ansible/inventory ansible/deploy.yml --ask-become-pass
+# =============================================================================
+
+- name: Deploy Bug Tracking & Change Management System
+  hosts: local
+  become: yes
+
+  # -------------------------------------------------------------------------
+  # Variables — change deploy_path here to deploy to a different directory
+  # -------------------------------------------------------------------------
+  vars:
+    deploy_path: /opt/bug-tracker
+    venv_path: "{{ deploy_path }}/venv"
+    app_source: "{{ playbook_dir }}/../src/app.py"
+    requirements_source: "{{ playbook_dir }}/../requirements.txt"
+    service_name: bug-tracker
+
+  tasks:
+    # -----------------------------------------------------------------------
+    # Task 1: Install system packages
+    # -----------------------------------------------------------------------
+    # Ensures python3, pip, and the venv module are present on the system.
+    # Uses the apt module with update_cache to refresh the package index.
+    - name: Install python3, python3-pip, and python3-venv
+      apt:
+        name:
+          - python3
+          - python3-pip
+          - python3-venv
+        state: present
+        update_cache: yes
+
+    # -----------------------------------------------------------------------
+    # Task 2: Create the deployment directory
+    # -----------------------------------------------------------------------
+    - name: Create deployment directory
+      file:
+        path: "{{ deploy_path }}"
+        state: directory
+        mode: "0755"
+
+    # -----------------------------------------------------------------------
+    # Task 3: Copy requirements.txt to the deploy directory
+    # -----------------------------------------------------------------------
+    - name: Copy requirements.txt to deploy directory
+      copy:
+        src: "{{ requirements_source }}"
+        dest: "{{ deploy_path }}/requirements.txt"
+        mode: "0644"
+
+    # -----------------------------------------------------------------------
+    # Task 4: Create virtualenv and install dependencies
+    # -----------------------------------------------------------------------
+    # Uses the pip module with the virtualenv parameter. If the virtualenv
+    # does not exist, Ansible will create it automatically. Dependencies
+    # are read from the requirements.txt file copied in the previous step.
+    - name: Create virtualenv and install dependencies from requirements.txt
+      pip:
+        requirements: "{{ deploy_path }}/requirements.txt"
+        virtualenv: "{{ venv_path }}"
+        virtualenv_command: python3 -m venv
+
+    # -----------------------------------------------------------------------
+    # Task 5: Copy the Flask application to the deploy directory
+    # -----------------------------------------------------------------------
+    # Uses the copy module to place app.py into the deployment folder.
+    - name: Copy src/app.py to deploy directory
+      copy:
+        src: "{{ app_source }}"
+        dest: "{{ deploy_path }}/app.py"
+        mode: "0644"
+
+    # -----------------------------------------------------------------------
+    # Task 6: Create the systemd service unit file
+    # -----------------------------------------------------------------------
+    # Writes a systemd unit file so that the Flask app runs as a managed
+    # background service. The service will automatically restart on failure
+    # and start on boot when enabled.
+    # The 'notify' directive triggers the 'Reload systemd' handler whenever
+    # this file changes, ensuring systemd picks up the new configuration.
+    - name: Create systemd unit file for bug-tracker service
+      copy:
+        dest: /etc/systemd/system/{{ service_name }}.service
+        content: |
+          [Unit]
+          Description=Bug Tracking & Change Management System
+          After=network.target
+
+          [Service]
+          Type=simple
+          WorkingDirectory={{ deploy_path }}
+          ExecStart={{ venv_path }}/bin/python {{ deploy_path }}/app.py
+          Restart=on-failure
+          RestartSec=5
+          StandardOutput=journal
+          StandardError=journal
+
+          [Install]
+          WantedBy=multi-user.target
+        mode: "0644"
+      notify: Reload systemd
+
+    # -----------------------------------------------------------------------
+    # Task 7: Enable and start the bug-tracker service
+    # -----------------------------------------------------------------------
+    # Uses the systemd module to ensure the service is enabled (starts on
+    # boot) and is currently running.
+    - name: Enable and start the bug-tracker service
+      systemd:
+        name: "{{ service_name }}"
+        enabled: yes
+        state: started
+        daemon_reload: yes
+
+  # -------------------------------------------------------------------------
+  # Handlers
+  # -------------------------------------------------------------------------
+  # This handler is triggered by the 'notify' directive on the systemd unit
+  # file task. It reloads the systemd daemon so it recognises unit file
+  # changes without requiring a full system reboot.
+  handlers:
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
