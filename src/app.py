@@ -12,8 +12,13 @@ Author  : Student Project
 Version : 1.0.0
 """
 
-from flask import Flask, request, jsonify
+import os
+import requests
+from flask import Flask, request, jsonify, render_template
 from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # ---------------------------------------------------------------------------
 # Application Setup
@@ -78,9 +83,39 @@ def create_issue():
         "closed_at": None,
     }
 
-    # Store the issue and increment the counter
-    issues_store[next_id] = issue
-    next_id += 1
+    # -- GitHub Sync: Create Issue on GitHub --
+    github_token = os.environ.get("GITHUB_TOKEN")
+    github_repo = os.environ.get("GITHUB_REPO")
+    
+    if github_token and github_repo and github_token != "your_token_here":
+        url = f"https://api.github.com/repos/{github_repo}/issues"
+        headers = {
+            "Authorization": f"token {github_token}",
+            "Accept": "application/vnd.github.v3+json"
+        }
+        payload = {
+            "title": issue["title"],
+            "body": issue["description"],
+            "labels": [issue["label"], f"priority:{issue['priority']}"]
+        }
+        try:
+            resp = requests.post(url, json=payload, headers=headers)
+            if resp.status_code == 201:
+                github_data = resp.json()
+                # Override the local ID with the GitHub issue number
+                issue["id"] = github_data["number"]
+                issue["github_url"] = github_data.get("html_url")
+            else:
+                print(f"Failed to create GitHub issue: {resp.status_code} {resp.text}")
+        except Exception as e:
+            print(f"Error communicating with GitHub: {e}")
+
+    # Store the issue using its final calculated ID
+    issues_store[issue["id"]] = issue
+    
+    # If the local auto-incrementing ID was used, increment the counter
+    if issue["id"] == next_id:
+        next_id += 1
 
     return jsonify({"message": "Issue created successfully", "issue": issue}), 201
 
@@ -126,8 +161,34 @@ def close_issue(issue_id: int):
     issue["status"] = "closed"
     issue["closed_at"] = datetime.now().isoformat()
 
+    # -- GitHub Sync: Close Issue on GitHub --
+    github_token = os.environ.get("GITHUB_TOKEN")
+    github_repo = os.environ.get("GITHUB_REPO")
+    
+    if github_token and github_repo and github_token != "your_token_here":
+        url = f"https://api.github.com/repos/{github_repo}/issues/{issue_id}"
+        headers = {
+            "Authorization": f"token {github_token}",
+            "Accept": "application/vnd.github.v3+json"
+        }
+        try:
+            resp = requests.patch(url, json={"state": "closed"}, headers=headers)
+            if resp.status_code != 200:
+                print(f"Failed to close GitHub issue: {resp.status_code} {resp.text}")
+        except Exception as e:
+            print(f"Error closing GitHub issue: {e}")
+
     return jsonify({"message": "Issue closed successfully", "issue": issue})
 #fixed issue 1
+
+# ---------------------------------------------------------------------------
+# Route: GET /ui — Frontend UI
+# ---------------------------------------------------------------------------
+@app.route("/ui")
+def frontend_ui():
+    """Serve the frontend interface."""
+    return render_template("index.html")
+
 
 # ---------------------------------------------------------------------------
 # Entry Point
